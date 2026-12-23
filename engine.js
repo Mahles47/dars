@@ -305,50 +305,85 @@ function describeHttpError(status, body, model) {
     return new ApiError("الجزء كبير على الطلب. قلل عدد الصفحات في الجزء من الإعدادات.", { status, code: "TOO_BIG", model });
   }
   if (status >= 500) {
-    return new ApiError("جوجل رد بخطأ مؤقت. بنعيد المحاولة.", { status, code: "SERVER", model });
+    return new ApiError("جوجل رد بخطأ مؤقت (مشكلة من عندهم). جرّب تاني بعد شوية.", { status, code: "SERVER", model });
   }
   return new ApiError(msg || `خطأ ${status} من الموديل.`, { status, code: "HTTP", model });
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function postGemini({ key, model, body, signal, retries = 3 }) {
+function anySignal(signals) {
+  if (typeof AbortSignal !== "undefined" && AbortSignal.any) return AbortSignal.any(signals);
+  const ctrl = new AbortController();
+  for (const sig of signals) {
+    if (!sig) continue;
+    if (sig.aborted) { ctrl.abort(sig.reason); break; }
+    sig.addEventListener("abort", () => ctrl.abort(sig.reason), { once: true });
+  }
+  return ctrl.signal;
+}
+
+export async function postGemini({ key, model, body, signal, retries = 3, timeoutMs = 120000, onDiag }) {
+  const diag = (rec) => { try { if (onDiag) onDiag(rec); } catch (_) { /* ignore */ } };
   let attempt = 0;
   for (;;) {
+    const t0 = Date.now();
+    const bytes = JSON.stringify(body).length;
+    const images = (body.contents?.[0]?.parts || []).filter((p) => p.inlineData).length;
+    const ctrl = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; ctrl.abort(new DOMException("timeout", "TimeoutError")); }, timeoutMs);
+    const sig = anySignal([signal, ctrl.signal].filter(Boolean));
+
     let res;
     try {
       res = await fetch(`${API}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
-        signal
+        signal: sig
       });
     } catch (e) {
-      if (e.name === "AbortError") throw e;
+      clearTimeout(timer);
+      if (e.name === "AbortError" || e.name === "TimeoutError" || timedOut) {
+        if (!timedOut) throw e;
+        diag({ model, bytes, images, ms: Date.now() - t0, code: "TIMEOUT", message: `مفيش رد في ${Math.round(timeoutMs / 1000)} ثانية` });
+        throw new ApiError(`الموديل ماخدش رد في ${Math.round(timeoutMs / 1000)} ثانية. جرّب تاني، أو قلل عدد الصفحات في الجزء من الإعدادات.`, { code: "TIMEOUT", model });
+      }
+      diag({ model, bytes, images, ms: Date.now() - t0, code: "NETWORK", message: e.message || "fetch failed" });
       if (attempt++ < retries) { await sleep(800 * attempt); continue; }
       throw new ApiError("مفيش اتصال بالإنترنت أو الطلب اتقطع.", { code: "NETWORK", model });
     }
+    clearTimeout(timer);
 
     if (!res.ok) {
       let payload = null;
-      try { payload = await res.json(); } catch (_) { /* ignore */ }
+      let raw = "";
+      try { raw = await res.text(); payload = JSON.parse(raw); } catch (_) { /* keep raw */ }
       const err = describeHttpError(res.status, payload, model);
+      diag({ model, bytes, images, status: res.status, ms: Date.now() - t0, code: err.code, message: (payload && payload.error && payload.error.message) || raw.slice(0, 300) });
       if (err.code === "SERVER" && attempt++ < retries) { await sleep(900 * attempt); continue; }
       if (err.code === "QUOTA" && attempt++ < 1) { await sleep(4000); continue; }
       throw err;
     }
 
     const data = await res.json();
+    const usage = data.usageMetadata || {};
     if (data.promptFeedback && data.promptFeedback.blockReason) {
+      diag({ model, bytes, images, status: res.status, ms: Date.now() - t0, code: "REFUSED", message: data.promptFeedback.blockReason });
       throw new ApiError("الموديل رفض يشتغل على الصفحات دي. جرّب صفحات تانية.", { code: "REFUSED", model });
     }
     const cand = (data.candidates || [])[0];
-    if (!cand) throw new ApiError("الموديل رجّع رد فاضي. جرّب تاني.", { code: "EMPTY", model });
+    if (!cand) {
+      diag({ model, bytes, images, status: res.status, ms: Date.now() - t0, code: "EMPTY", message: JSON.stringify(data).slice(0, 200) });
+      throw new ApiError("الموديل رجّع رد فاضي. جرّب تاني.", { code: "EMPTY", model });
+    }
     if (cand.finishReason === "SAFETY" || cand.finishReason === "PROHIBITED_CONTENT") {
+      diag({ model, bytes, images, status: res.status, ms: Date.now() - t0, code: "REFUSED", message: cand.finishReason });
       throw new ApiError("الموديل رفض يشتغل على الصفحات دي.", { code: "REFUSED", model });
     }
     const text = (cand.content?.parts || []).map((p) => p.text || "").join("").trim();
-    const usage = data.usageMetadata || {};
+    diag({ model, bytes, images, status: res.status, ms: Date.now() - t0, code: cand.finishReason || "OK", inTok: usage.promptTokenCount || 0, outTok: (usage.candidatesTokenCount || 0) + (usage.thoughtsTokenCount || 0), chars: text.length });
     if (cand.finishReason === "MAX_TOKENS") {
       throw new ApiError("رد الموديل اتقطع لأنه طويل. قلل عدد الصفحات في الجزء من الإعدادات.", { code: "MAX_TOKENS", model, usage });
     }
@@ -356,7 +391,7 @@ export async function postGemini({ key, model, body, signal, retries = 3 }) {
   }
 }
 
-export async function callModel({ key, model, parts, level, from, to, partIndex, partCount, lang, signal, retries = 3 }) {
+export async function callModel({ key, model, parts, level, from, to, partIndex, partCount, lang, signal, retries = 3, timeoutMs = 120000, onDiag }) {
   const body = {
     systemInstruction: { parts: [{ text: SYSTEM }] },
     contents: [{
@@ -370,7 +405,7 @@ export async function callModel({ key, model, parts, level, from, to, partIndex,
     }],
     generationConfig: { responseMimeType: "application/json", maxOutputTokens: 32768 }
   };
-  return postGemini({ key, model, body, signal, retries });
+  return postGemini({ key, model, body, signal, retries, timeoutMs, onDiag });
 }
 
 const TOC_SYSTEM = `أنت بتقرأ صفحة محتويات (فهرس) من كتاب مدرسي.
@@ -378,7 +413,7 @@ const TOC_SYSTEM = `أنت بتقرأ صفحة محتويات (فهرس) من ك
 لو الصفحات مش فهرس فعلاً، رجّع items فاضية. ممنوع تخترع عنوان مش موجود.
 رجّع JSON صالح بس بدون أي كلام أو Markdown.`;
 
-export async function readContents({ key, model, parts, signal }) {
+export async function readContents({ key, model, parts, signal, timeoutMs = 90000, onDiag }) {
   const body = {
     systemInstruction: { parts: [{ text: TOC_SYSTEM }] },
     contents: [{
@@ -393,7 +428,7 @@ export async function readContents({ key, model, parts, signal }) {
     }],
     generationConfig: { responseMimeType: "application/json", maxOutputTokens: 4096 }
   };
-  const { text, usage } = await postGemini({ key, model, body, signal, retries: 1 });
+  const { text, usage } = await postGemini({ key, model, body, signal, retries: 1, timeoutMs, onDiag });
   const raw = parseJsonLoose(text);
   const items = Array.isArray(raw && raw.items) ? raw.items : [];
   const clean = items.map((it) => ({

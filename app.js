@@ -11,13 +11,19 @@ import { buildPackHtml } from "./pack.js";
 const $ = (id) => document.getElementById(id);
 const LS = { key: "dars.key", model: "dars.model", chunk: "dars.chunk", quality: "dars.quality", usage: "dars.usage" };
 const TABS = ["library", "lesson", "review", "progress", "settings"];
+const TIMEOUT_MS = (() => {
+  const q = parseInt(new URLSearchParams(location.search).get("timeout") || "", 10);
+  return Number.isFinite(q) && q >= 1000 ? q : 120000;
+})();
 const VIEWS = { library: "view-library", book: "view-book", lesson: "view-lesson", review: "view-review", progress: "view-progress", settings: "view-settings", generate: "view-generate" };
 
 const S = {
   key: localStorage.getItem(LS.key) || "",
   model: localStorage.getItem(LS.model) || "",
-  chunk: parseInt(localStorage.getItem(LS.chunk) || "10", 10),
-  quality: parseInt(localStorage.getItem(LS.quality) || "1500", 10),
+  chunk: parseInt(localStorage.getItem(LS.chunk) || "6", 10),
+  quality: parseInt(localStorage.getItem(LS.quality) || "1100", 10),
+  diag: [],
+  lastGen: null,
   level: "متوسط",
   models: [],
   books: [],
@@ -83,6 +89,27 @@ function sheet(html, { onOpen } = {}) {
 function closeSheet() { $("sheetBack").hidden = true; $("sheet").hidden = true; }
 
 /* ---------------- settings ---------------- */
+
+function migrateSettings() {
+  // first run after the speed fix: drop the old heavy defaults (10 pages / 1500px)
+  if (!localStorage.getItem("dars.settingsV2")) {
+    if (localStorage.getItem(LS.chunk) === "10") localStorage.setItem(LS.chunk, "6");
+    if (localStorage.getItem(LS.quality) === "1500") localStorage.setItem(LS.quality, "1100");
+    localStorage.setItem("dars.settingsV2", "1");
+  }
+}
+
+function diag(rec) {
+  const row = { t: new Date().toLocaleTimeString("ar-EG"), ...rec };
+  S.diag.push(row);
+  if (S.diag.length > 40) S.diag.shift();
+  try { console.log("[dars]", row); } catch (_) { /* ignore */ }
+  const out = $("diagOut");
+  if (out) {
+    out.textContent = S.diag.map((d) => `${d.t} · ${d.model || ""} · ${d.bytes ? Math.round(d.bytes / 1024) + "KB" : ""} · ${d.images || 0}img · ${d.status || d.code || ""} · ${d.ms || 0}ms${d.message ? " · " + String(d.message).slice(0, 160) : ""}`).join("\n");
+    $("diagFold").hidden = false;
+  }
+}
 
 function saveSetting(k, v) { if (v === "" || v == null) localStorage.removeItem(k); else localStorage.setItem(k, String(v)); }
 
@@ -210,7 +237,9 @@ async function renderBook() {
     const cards = ready ? gen.questions.map((q) => S.cards.get(`${gen.id}:${q.id}`)).filter(Boolean) : [];
     const seen = cards.filter((c) => c.seen).length;
     const acc = ready ? pct(cards.reduce((a, c) => a + c.right, 0), cards.reduce((a, c) => a + c.right + c.wrong, 0)) : 0;
-    const state = ready ? (seen === cards.length && cards.length ? `${acc}% · خلصت` : `${seen}/${cards.length} اتذاكر`) : (stale ? "اتغير — ولّد تاني" : "لسه");
+    const state = ready
+      ? (gen.partial ? `ناقص ${gen.missing.map((m) => (m[0] === m[1] ? m[0] : m[0] + "–" + m[1])).join("، ")}` : (seen === cards.length && cards.length ? `${acc}% · خلصت` : `${seen}/${cards.length} اتذاكر`))
+      : (stale ? "اتغير — ولّد تاني" : "لسه");
     return `<button class="lesson-row ${ready ? "ready" : ""} ${ready && seen === cards.length && cards.length ? "done" : ""}" type="button" data-lesson="${i}">
       <span class="l-num">${String(i + 1).padStart(2, "0")}</span>
       <span class="l-body">
@@ -437,69 +466,106 @@ function stepState(el, kind, note) {
   }
 }
 
-async function generateLesson(def, index) {
+function showGenError({ message, detail, canRetry, canKeep, onRetry, onKeep }) {
+  const box = $("genError");
+  box.innerHTML = `
+    <div class="gen-err">
+      <b>الجيل وقف</b>
+      <p>${esc(message)}</p>
+      ${detail ? `<p class="muted small">${esc(detail)}</p>` : ""}
+      <div class="row wrap tight">
+        ${canRetry ? `<button class="btn small primary" id="btnRetry" type="button">إعادة المحاولة</button>` : ""}
+        ${canKeep ? `<button class="btn small" id="btnKeep" type="button">احفظ الجزء اللي خلص</button>` : ""}
+      </div>
+    </div>`;
+  if (canRetry) $("btnRetry").addEventListener("click", onRetry);
+  if (canKeep) $("btnKeep").addEventListener("click", onKeep);
+}
+
+async function generateLesson(def, index, opts = {}) {
   const b = S.book;
   if (!b || S.running) return;
   if (!S.key) { setTab("settings"); return; }
   S.running = true;
   S.abort = new AbortController();
   S.tokens = { in: 0, out: 0 };
+  S.diag = [];
   $("steps").innerHTML = "";
+  $("genError").innerHTML = "";
+  $("diagFold").hidden = true;
   $("progressFill").style.width = "0%";
   setHint($("progressHint"), "");
   $("progressTitle").textContent = `بنجهز: ${def.title}`;
   showView("generate");
 
   const from = def.from, to = def.to, level = S.level;
+  const ranges = opts.missing && opts.missing.length ? opts.missing : [[from, to]];
   const chunkSize = Math.max(2, S.chunk);
   const chunks = [];
-  for (let s = from; s <= to; s += chunkSize) chunks.push([s, Math.min(to, s + chunkSize - 1)]);
+  for (const [a, b2] of ranges) for (let s2 = a; s2 <= b2; s2 += chunkSize) chunks.push([s2, Math.min(b2, s2 + chunkSize - 1)]);
 
   const doc = await openPdf(await b.blob.arrayBuffer());
-  const s1 = stepAdd("قراءة الصفحات من الملف", `${to - from + 1} صفحة`);
+  const totalPages = ranges.reduce((n, [a, b2]) => n + (b2 - a + 1), 0);
+  const s1 = stepAdd("قراءة الصفحات من الملف", `${totalPages} صفحة`);
   stepState(s1, "on");
-  let extracted;
+  let extractedParts = [];
+  let failedLocal = [];
   try {
-    extracted = await extractPages(doc, from, to, {
-      widthPx: S.quality,
-      onPage: (n, mode) => {
-        const done = n - from + 1;
-        $("progressFill").style.width = `${Math.round((done / (to - from + 1)) * 22)}%`;
-        stepState(s1, "on", `صفحة ${n} من ${to} — ${mode === "text" ? "نص" : mode === "image" ? "صورة" : "مقروءتش"}`);
-      }
-    });
+    let done = 0;
+    for (const [a, b2] of ranges) {
+      const r = await extractPages(doc, a, b2, {
+        widthPx: S.quality,
+        onPage: (n, mode) => {
+          done++;
+          $("progressFill").style.width = `${Math.round((done / totalPages) * 22)}%`;
+          stepState(s1, "on", `صفحة ${n} — ${mode === "text" ? "نص" : mode === "image" ? "صورة" : "مقروءتش"}`);
+        }
+      });
+      extractedParts.push(...r.parts);
+      failedLocal.push(...r.unreadable);
+    }
   } catch (e) {
     stepState(s1, "bad", "القراءة وقفت");
     setHint($("progressHint"), e.message || "مقدرتش أقرا الصفحات.", "err");
     S.running = false;
     return;
   }
-  const failedLocal = extracted.unreadable.slice();
-  stepState(s1, "done", failedLocal.length ? `${failedLocal.length} صفحة مقروءتش` : `${extracted.parts.length} صفحة اتقرأت`);
+  stepState(s1, "done", `${extractedParts.length} صفحة اتقرأت`);
   $("progressFill").style.width = "22%";
 
-  const perChunk = chunks.map(([a, b2]) => extracted.parts.filter((p) => p.page >= a && p.page <= b2));
+  const perChunk = chunks.map(([a, b2]) => extractedParts.filter((p) => p.page >= a && p.page <= b2));
   const results = [];
+  const failedChunks = [];
   const chunkSteps = chunks.map(([a, b2], i) => stepAdd(`إرسال الجزء ${i + 1} من ${chunks.length}`, `صفحات ${a}–${b2}`));
   const s3 = stepAdd("دمج الأجزاء", "");
   const s4 = stepAdd("تجهيز الدرس", "");
 
   let model = S.model || pickModel(S.models);
+  let fatal = null;
+
   for (let i = 0; i < chunks.length; i++) {
     if (!S.running) return;
     const el = chunkSteps[i];
     const [a, b2] = chunks[i];
     const parts = perChunk[i];
     if (!parts.length) { stepState(el, "done", "مفيش صفحات مقروءة هنا"); continue; }
-    stepState(el, "on", "بنستنى رد الموديل…");
-    $("progressHint").textContent = `الجزء ${i + 1} من ${chunks.length} — ممكن ياخد من نص دقيقة لدقيقتين.`;
+
+    let secs = 0;
+    stepState(el, "on", "بنستنى رد الموديل… 0 ث");
+    const ticker = setInterval(() => {
+      secs += 1;
+      stepState(el, "on", `بنستنى رد الموديل… ${secs} ث`);
+    }, 1000);
+    $("progressHint").textContent = `الجزء ${i + 1} من ${chunks.length} — لو عدّى دقيقتين من غير رد هقف وأقولك.`;
+
     let done = false, tries = 0;
     while (!done && tries < 2) {
       tries++;
       try {
         const { text, usage } = await callModel({
           key: S.key, model, parts, level, from: a, to: b2,
-          partIndex: i + 1, partCount: chunks.length, lang: b.lang, signal: S.abort.signal
+          partIndex: i + 1, partCount: chunks.length, lang: b.lang,
+          signal: S.abort.signal, timeoutMs: TIMEOUT_MS, onDiag: diag
         });
         S.tokens.in += usage.promptTokenCount || 0;
         S.tokens.out += (usage.candidatesTokenCount || 0) + (usage.thoughtsTokenCount || 0);
@@ -507,52 +573,101 @@ async function generateLesson(def, index) {
         if (!raw) throw new Error("الرد مش JSON صالح");
         results.push(normalizePack(raw, { from: a, to: b2, lang: b.lang }));
         done = true;
-        stepState(el, "done", `${fmt(usage.promptTokenCount || 0)} توكن إدخال`);
+        clearInterval(ticker);
+        stepState(el, "done", `خلص في ${secs} ث · ${fmt(usage.promptTokenCount || 0)} توكن إدخال`);
         $("progressFill").style.width = `${22 + Math.round(((i + 1) / chunks.length) * 66)}%`;
       } catch (e) {
-        if (e.name === "AbortError" || !S.running) { stepState(el, "bad", "اتلغى"); S.running = false; return; }
+        if (e.name === "AbortError" || !S.running) { clearInterval(ticker); stepState(el, "bad", "اتلغى"); S.running = false; return; }
+        diag({ model, code: e.code || "ERR", message: e.message });
         if (e.code === "NO_MODEL" || e.code === "NO_ACCESS") {
           const next = MODEL_ORDER.find((m) => m !== model && (S.models.length ? S.models.includes(m) : true));
-          if (next) { model = next; S.model = next; saveSetting(LS.model, next); stepState(el, "on", `بنعيد بموديل ${next}…`); tries--; continue; }
+          if (next) {
+            model = next; S.model = next; saveSetting(LS.model, next);
+            stepState(el, "on", `الموديل ده مش متاح لمفتاحك — بنجرب ${next}…`);
+            tries--;
+            continue;
+          }
         }
-        if (tries < 2 && !["BAD_KEY", "QUOTA", "REFUSED", "MAX_TOKENS", "TOO_BIG"].includes(e.code)) { stepState(el, "on", "بنعيد المحاولة…"); continue; }
-        stepState(el, "bad", "وقفت");
-        $("progressHint").className = "hint err";
-        $("progressHint").textContent = e.message || "حصل خطأ.";
-        if (e.code === "BAD_KEY") setTab("settings");
-        S.running = false;
-        return;
+        if (tries < 2 && !["BAD_KEY", "QUOTA", "REFUSED", "MAX_TOKENS", "TOO_BIG", "TIMEOUT"].includes(e.code)) {
+          stepState(el, "on", "بنعيد المحاولة…");
+          continue;
+        }
+        clearInterval(ticker);
+        stepState(el, "bad", e.code === "TIMEOUT" ? "مفيش رد في دقيقتين" : "وقفت");
+        failedChunks.push([a, b2]);
+        fatal = e;
+        break;
       }
     }
-    if (!done) { S.running = false; return; }
+    if (!done && fatal) break;
+  }
+
+  if (fatal) {
+    S.running = false;
+    $("progressHint").className = "hint err";
+    $("progressHint").textContent = fatal.message || "حصل خطأ.";
+    const keep = results.length > 0;
+    showGenError({
+      message: fatal.message || "حصل خطأ.",
+      detail: keep ? "الجزء اللي نجح محفوظ في الذاكرة — تقدر تحفظه وتكمّل الباقي بعدين." : "مفيش جزء خلص.",
+      canRetry: true,
+      canKeep: keep,
+      onRetry: () => {
+        $("genError").innerHTML = "";
+        generateLesson(def, index, { ...opts, missing: failedChunks.length ? failedChunks : null });
+      },
+      onKeep: () => savePartialLesson(def, index, results, failedChunks, failedLocal, model)
+    });
+    if (fatal.code === "BAD_KEY") setTab("settings");
+    return;
   }
 
   stepState(s3, "on");
   const merged = mergePacks(results, { from, to });
   merged.unreadablePages = [...new Set([...merged.unreadablePages, ...failedLocal])].sort((a, b2) => a - b2);
   $("progressFill").style.width = "94%";
-  stepState(s3, "done", `${merged.sections.length} قسم · ${merged.questions.length} سؤال`);
+  stepState(s3, "done", `${merged.sections.length} قسم · ${merged.questions.length} ${qWord(merged.questions.length)}`);
 
   stepState(s4, "on");
-  const lesson = {
-    id: DB.uid(), bookId: b.id, index, title: merged.title || def.title, from, to, level,
-    lang: b.lang, createdAt: Date.now(), model,
-    sections: merged.sections, memorize: merged.memorize, questions: merged.questions,
-    flashcards: merged.flashcards, unreadablePages: merged.unreadablePages, notes: merged.notes,
-    tokens: { ...S.tokens }
-  };
-  await DB.saveLesson(lesson);
-  await DB.seedCards(lesson);
-  addUsage(S.tokens.in, S.tokens.out);
-  await refreshBooks();
+  await persistLesson({ def, index, merged, from, to, model, opts, partial: false, missing: [] });
   stepState(s4, "done");
   $("progressFill").style.width = "100%";
   setHint($("progressHint"), "خلصت.", "ok");
   S.running = false;
 
   const cost = costOf(model, S.tokens.in, S.tokens.out);
-  toast(`الدرس جاهز · ${merged.questions.length} سؤال${cost ? ` · ${cost.toFixed(3)} دولار لو مدفوعة` : ""}`, 4000);
-  await openLesson(lesson.id);
+  toast(`الدرس جاهز · ${merged.questions.length} ${qWord(merged.questions.length)}${cost ? ` · ${cost.toFixed(3)} دولار لو مدفوعة` : ""}`, 4000);
+  await openLesson(S.lastLessonId);
+}
+
+async function persistLesson({ def, index, merged, from, to, model, opts, partial, missing }) {
+  const b = S.book;
+  const existing = opts.lessonId ? await DB.getLesson(opts.lessonId) : null;
+  const lesson = existing || { id: DB.uid(), bookId: b.id, index, createdAt: Date.now() };
+  Object.assign(lesson, {
+    title: existing && existing.title ? existing.title : (merged.title || def.title),
+    from: def.from, to: def.to, level: S.level, lang: b.lang, model,
+    sections: merged.sections, memorize: merged.memorize, questions: merged.questions,
+    flashcards: merged.flashcards, unreadablePages: merged.unreadablePages, notes: merged.notes,
+    partial: !!partial, missing: missing || [],
+    tokens: existing && existing.tokens ? { in: existing.tokens.in + S.tokens.in, out: existing.tokens.out + S.tokens.out } : { ...S.tokens }
+  });
+  await DB.saveLesson(lesson);
+  await DB.seedCards(lesson);
+  addUsage(S.tokens.in, S.tokens.out);
+  await refreshBooks();
+  S.lastLessonId = lesson.id;
+  return lesson;
+}
+
+async function savePartialLesson(def, index, results, failedChunks, failedLocal, model) {
+  const merged = mergePacks(results, { from: def.from, to: def.to });
+  merged.unreadablePages = [...new Set([...merged.unreadablePages, ...failedLocal])].sort((a, b2) => a - b2);
+  const missing = failedChunks.slice();
+  await persistLesson({ def, index, merged, from: def.from, to: def.to, model, opts: {}, partial: true, missing });
+  S.running = false;
+  toast("اتحفظ الجزء اللي خلص. تقدر تكمّل الباقي من الدرس.", 4000);
+  await openLesson(S.lastLessonId);
 }
 
 /* ---------------- lesson view ---------------- */
@@ -673,6 +788,11 @@ function renderLessonTab() {
     <div class="lesson-head">
       <h1>${esc(l.title)}</h1>
       <div class="book-meta">من صفحة ${l.from} إلى ${l.to} · شرح ${esc(l.level)} · ${l.questions.length} ${qWord(l.questions.length)} · ${l.flashcards.length} كارت</div>
+      ${l.partial ? `<div class="gen-err" style="margin-top:10px">
+        <b>الدرس ناقص</b>
+        <p>${l.missing.map((m) => (m[0] === m[1] ? `صفحة ${m[0]}` : `صفحات ${m[0]}–${m[1]}`)).join("، ")} مولدتش. اللي موجود منها هنا كامل.</p>
+        <button class="btn small primary" id="btnComplete" type="button">كمّل الصفحات الناقصة</button>
+      </div>` : ""}
       ${l.unreadablePages.length ? `<p class="hint warn" style="margin-top:10px">صفحات مقروءتش: ${l.unreadablePages.join("، ")} — مفيش حاجة اتاخدت منها.</p>` : ""}
       <div class="lesson-tools">
         <button class="btn small" id="btnExportHtml" type="button">تصدير HTML</button>
@@ -712,6 +832,14 @@ function renderLessonTab() {
   $("btnExportHtml").addEventListener("click", exportLessonHtml);
   $("btnPrintLesson").addEventListener("click", printLesson);
   $("btnReviewThis").addEventListener("click", () => startReview(l.id));
+  const completeBtn = $("btnComplete");
+  if (completeBtn) completeBtn.addEventListener("click", async () => {
+    const book = await DB.getBook(l.bookId);
+    const def = book && book.lessons ? book.lessons[l.index] : null;
+    if (!def) { toast("مش لاقي الكتاب."); return; }
+    S.book = book;
+    generateLesson(def, l.index, { missing: l.missing, lessonId: l.id });
+  });
 
   if (warm) {
     $("warmupSlot").appendChild(questionCard(warm, "", {

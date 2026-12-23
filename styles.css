@@ -474,3 +474,9 @@ main{min-height:60dvh}
   .tab.is-on{color:#e7eaf1}
   .chart .col i{background:linear-gradient(180deg,#d9ab63,#a4762f)}
 }
+
+.gen-err{background:#fdf2f1;border:1px solid #e8cdc9;border-radius:14px;padding:13px 14px;margin-top:12px}
+.gen-err b{display:block;font-size:.92rem;color:var(--bad);margin-bottom:5px}
+.gen-err p{font-size:.85rem;line-height:1.75;margin:0 0 8px}
+.gen-err .btn{margin-top:2px}
+@media (prefers-color-scheme:dark){.gen-err{background:#2a1a19;border-color:#5a3a38}}

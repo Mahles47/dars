@@ -1,5 +1,5 @@
 /* دَرس — offline shell */
-const CACHE = "dars-v1";
+const CACHE = "dars-v2";
 const ASSETS = [
   "./", "./index.html", "./styles.css", "./app.js", "./engine.js", "./pack.js", "./db.js",
   "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./apple-touch-icon.png",
@@ -20,6 +20,18 @@ self.addEventListener("activate", (e) => {
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== location.origin) return;
+  const isShell = /\/(index\.html)?$|\/(app|engine|pack|db)\.js$|\/styles\.css$|\/sw\.js$/.test(url.pathname);
+  if (isShell) {
+    // network first so a fix reaches him on the next load; cache is the offline fallback
+    e.respondWith(
+      fetch(e.request).then((res) => {
+        const copy = res.clone();
+        caches.open(CACHE).then((c) => c.put(e.request, copy)).catch(() => {});
+        return res;
+      }).catch(() => caches.match(e.request).then((hit) => hit || caches.match("./index.html")))
+    );
+    return;
+  }
   e.respondWith(
     caches.match(e.request).then((hit) => hit || fetch(e.request).then((res) => {
       const copy = res.clone();

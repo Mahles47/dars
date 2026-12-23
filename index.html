@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>دَرس — مذاكرة من كتابك</title>
+<meta name="theme-color" content="#0f1b2d">
+<meta name="description" content="حوّل درس من كتاب إلى حزمة مذاكرة كاملة، تتولد على جهازك بمفتاحك الخاص.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<div class="app">
+  <header class="topbar">
+    <div class="brand" id="brandHome">
+      <span class="mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H10a2 2 0 0 1 2 2v14a1.6 1.6 0 0 0-1.6-1.6H4Z"/>
+          <path d="M20 5.5A1.5 1.5 0 0 0 18.5 4H14a2 2 0 0 0-2 2v14a1.6 1.6 0 0 1 1.6-1.6H20Z"/>
+        </svg>
+      </span>
+      <span class="brand-text">
+        <b>دَرس</b>
+        <small id="brandSub">من كتابك إلى حزمة مذاكرة</small>
+      </span>
+    </div>
+    <button class="icon-btn" id="btnQuickSettings" type="button" aria-label="الإعدادات">
+      <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="3.2"/>
+        <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.56V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.56-1H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 8.9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 8.9 4.6 1.7 1.7 0 0 0 10 3.04V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9v.1a1.7 1.7 0 0 0 1.56 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/>
+      </svg>
+    </button>
+  </header>
+
+  <main id="main">
+
+    <!-- ============ مكتبتي ============ -->
+    <section class="view" id="view-library">
+      <div class="section-head">
+        <h1>مكتبتي</h1>
+        <button class="btn small primary" id="btnAddBook" type="button">أضف كتاب</button>
+      </div>
+      <div id="libraryList" class="books"></div>
+      <div class="empty" id="libraryEmpty" hidden>
+        <div class="empty-art" aria-hidden="true">
+          <svg viewBox="0 0 48 48" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M8 11a2 2 0 0 1 2-2h9a3 3 0 0 1 3 3v27a2.4 2.4 0 0 0-2.4-2.4H8Z"/>
+            <path d="M40 11a2 2 0 0 0-2-2h-9a3 3 0 0 0-3 3v27a2.4 2.4 0 0 1 2.4-2.4H40Z"/>
+          </svg>
+        </div>
+        <h2>مفيش كتب لسه</h2>
+        <p class="muted">أضف كتاب PDF، والتطبيق هيعمل تقسيم الدروس من فهرسه لوحده.</p>
+      </div>
+    </section>
+
+    <!-- ============ كتاب ============ -->
+    <section class="view" id="view-book" hidden>
+      <button class="back" id="btnBookBack" type="button">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
+        مكتبتي
+      </button>
+      <div class="book-hero">
+        <h1 id="bookTitle">—</h1>
+        <div class="book-meta" id="bookMeta"></div>
+        <div class="row wrap tight">
+          <button class="btn small" id="btnEditSplit" type="button">تعديل التقسيم</button>
+          <button class="btn small" id="btnCustomLesson" type="button">درس مخصص</button>
+          <button class="btn small danger" id="btnDeleteBook" type="button">حذف الكتاب</button>
+        </div>
+      </div>
+      <div class="lessons" id="lessonList"></div>
+    </section>
+
+    <!-- ============ الدرس ============ -->
+    <section class="view" id="view-lesson" hidden>
+      <div id="lessonBody"></div>
+      <div class="empty" id="lessonEmpty" hidden>
+        <h2>مفيش درس مفتوح</h2>
+        <p class="muted">اختار درس من مكتبتك، أو اعمل درس جديد من كتاب.</p>
+        <button class="btn primary" id="btnGoLibrary" type="button">افتح مكتبتي</button>
+      </div>
+    </section>
+
+    <!-- ============ راجع ============ -->
+    <section class="view" id="view-review" hidden>
+      <div class="section-head">
+        <h1>راجع</h1>
+        <span class="chip" id="dueChip">—</span>
+      </div>
+      <div id="reviewHome"></div>
+      <div id="reviewSession" hidden></div>
+    </section>
+
+    <!-- ============ تقدمي ============ -->
+    <section class="view" id="view-progress" hidden>
+      <div class="section-head"><h1>تقدمي</h1></div>
+      <div id="progressBody"></div>
+    </section>
+
+    <!-- ============ الإعدادات ============ -->
+    <section class="view" id="view-settings" hidden>
+      <div class="section-head"><h1>الإعدادات</h1></div>
+
+      <div class="card" id="keyCard">
+        <div class="card-head"><h2>مفتاح Gemini</h2><span class="chip" id="keyChip">—</span></div>
+        <div id="keyBox">
+          <label class="field">
+            <span>مفتاحك الخاص</span>
+            <input id="keyInput" type="password" autocomplete="off" spellcheck="false" placeholder="AIza...">
+          </label>
+          <div class="row"><button class="btn primary" id="btnSaveKey" type="button">حفظ واختبار</button></div>
+          <p class="hint" id="keyStatus"></p>
+          <p class="muted small">المفتاح بيتحفظ في المتصفح على جهازك بس. كل مستخدم بيدخل مفتاحه، ومفيش مفتاح جوه التطبيق.</p>
+        </div>
+        <div id="keySaved" hidden>
+          <p class="muted" id="keyMask"></p>
+          <div class="row"><button class="btn small" id="btnChangeKey" type="button">تغيير المفتاح</button><button class="btn small danger" id="btnRemoveKey" type="button">حذف المفتاح</button></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>الموديل</h2>
+        <select id="modelSelect" class="select"></select>
+        <p class="hint" id="modelHint">بيتحدد تلقائي حسب مفتاحك</p>
+
+        <div class="set-row">
+          <div><b>حجم الجزء</b><small>صفحات في كل طلب</small></div>
+          <select id="chunkSelect" class="select compact">
+            <option value="6">6</option><option value="8">8</option><option value="10" selected>10</option><option value="15">15</option>
+          </select>
+        </div>
+        <div class="set-row">
+          <div><b>وضوح الصور</b><small>أعلى = قراءة أفضل للكتب الممسوحة</small></div>
+          <select id="qualitySelect" class="select compact">
+            <option value="1100">عادي</option><option value="1500" selected>عالي</option><option value="1900">أقصى</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>البيانات</h2>
+        <p class="hint" id="usageLine"></p>
+        <p class="hint" id="storageLine"></p>
+        <div class="row wrap tight">
+          <button class="btn small" id="btnBackup" type="button">نسخة احتياطية</button>
+          <button class="btn small" id="btnRestore" type="button">استرجاع نسخة</button>
+          <input type="file" id="restoreInput" accept="application/json,.json" hidden>
+        </div>
+      </div>
+
+      <p class="privacy">كل حاجة بتتحصل جوه المتصفح. مفيش سيرفر بيشوف كتابك، والصفحات بتروح للموديل بس في الطلب اللي انت مشغّله بمفتاحك.</p>
+    </section>
+
+    <!-- ============ توليد ============ -->
+    <section class="view" id="view-generate" hidden>
+      <div class="card">
+        <h2 id="progressTitle">بيتولّد</h2>
+        <div class="steps" id="steps"></div>
+        <div class="progress-line"><div class="progress-fill" id="progressFill"></div></div>
+        <p class="hint" id="progressHint"></p>
+        <button class="btn ghost" id="btnCancel" type="button">إلغاء</button>
+      </div>
+    </section>
+
+  </main>
+
+  <nav class="tabbar" id="tabbar">
+    <button class="tab is-on" data-tab="library" type="button">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H10a2 2 0 0 1 2 2v14a1.6 1.6 0 0 0-1.6-1.6H4Z"/><path d="M20 5.5A1.5 1.5 0 0 0 18.5 4H14a2 2 0 0 0-2 2v14a1.6 1.6 0 0 1 1.6-1.6H20Z"/></svg>
+      <span>مكتبتي</span>
+    </button>
+    <button class="tab" data-tab="lesson" type="button">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3Z"/><path d="M8 20V7a3 3 0 0 1 3-3"/></svg>
+      <span>الدرس</span>
+    </button>
+    <button class="tab" data-tab="review" type="button">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v5h-5"/></svg>
+      <span>راجع</span>
+      <em class="dot-badge" id="dueBadge" hidden></em>
+    </button>
+    <button class="tab" data-tab="progress" type="button">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V9"/><path d="M10 19V5"/><path d="M16 19v-7"/><path d="M22 19H2"/></svg>
+      <span>تقدمي</span>
+    </button>
+    <button class="tab" data-tab="settings" type="button">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M4.5 9.5 3 12l1.5 2.5M19.5 9.5 21 12l-1.5 2.5"/></svg>
+      <span>الإعدادات</span>
+    </button>
+  </nav>
+</div>
+
+<!-- sheets -->
+<div class="sheet-back" id="sheetBack" hidden></div>
+<aside class="sheet" id="sheet" hidden role="dialog" aria-modal="true" aria-label="خيارات"></aside>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
